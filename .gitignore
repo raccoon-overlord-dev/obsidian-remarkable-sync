@@ -1,0 +1,23 @@
+# Secrets and local-only notes — these must never be committed
+.env
+.env.*
+LOCAL-NOTES.md
+
+# Dependencies and build output
+node_modules/
+main.js
+main.js.map
+
+# Obsidian plugin runtime state (may contain a token id / sync state)
+data.json
+sync-state.json
+
+# Scratch / spike output
+scratch/
+spike-out/
+
+# Local development only: personal brief, manual test plan, test container, device-token scripts
+requirements.md
+TESTING.md
+docker-compose.yml
+scripts/

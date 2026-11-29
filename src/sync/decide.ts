@@ -1,0 +1,64 @@
+/**
+ * What to do with one note. Pure, so the whole decision table is unit-testable.
+ */
+
+export type Decision =
+  /** in sync, nothing to do */
+  | "none"
+  /** never synced: create the notebook */
+  | "create"
+  /** the vault changed, the tablet did not */
+  | "push"
+  /** the tablet changed, the vault did not */
+  | "pull"
+  /** both changed, or the tablet cannot be written to safely */
+  | "conflict"
+  /** we have synced this before, but the notebook is gone from the account */
+  | "device-missing";
+
+/**
+ * What we recorded the last time this note was in sync.
+ *
+ * **A pair, not the triple the plan called for.** The third hash, `importedHash` (the device text as
+ * last imported), is provably equal to `textHash` after every transition, because device text is
+ * already canonical and `canonicalText` is idempotent:
+ *
+ * - after a push, `textHash = hash(canonicalText(sent))`, which is what the tablet reads back;
+ * - after a pull, the note becomes the device text, so `hash(canonicalText(device)) = hash(device)`.
+ *
+ * Storing it twice would just be a second chance to get it out of step.
+ */
+export interface NoteState {
+  /** the vault note as last synced */
+  contentHash: string;
+  /** what an **unedited** tablet copy reads back as */
+  textHash: string;
+}
+
+export interface DeviceState {
+  /** hash of the markdown read back from the tablet */
+  textHash: string;
+  /**
+   * Whether replacing the text is safe: no pen strokes to displace, and a single page.
+   * An unwritable notebook turns a push into a conflict instead of damaging it.
+   */
+  writable: boolean;
+}
+
+/**
+ * `textHash` is what makes this more than a two-way diff: it says what the tablet *would* read back
+ * if nobody had touched it, so "the device never changed" is distinguishable from "both sides
+ * changed". Without it every concurrent edit, and every harmless round trip, degrades to a conflict.
+ */
+export function decide(localHash: string, state: NoteState | null, device: DeviceState | null): Decision {
+  if (!state) return "create";
+  if (!device) return "device-missing";
+
+  const localChanged = localHash !== state.contentHash;
+  const deviceChanged = device.textHash !== state.textHash;
+
+  if (localChanged && deviceChanged) return "conflict";
+  if (deviceChanged) return "pull";
+  if (localChanged) return device.writable ? "push" : "conflict";
+  return "none";
+}

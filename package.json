@@ -1,0 +1,28 @@
+{
+  "name": "obsidian-remarkable-sync",
+  "version": "0.1.0",
+  "description": "Two-way sync between an Obsidian vault and a reMarkable tablet.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "test": "vitest run",
+    "lint": "eslint src",
+    "postinstall": "patch-package"
+  },
+  "dependencies": {
+    "jszip": "3.10.1",
+    "rmapi-js": "14.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "eslint": "^9.0.0",
+    "eslint-plugin-obsidianmd": "^0.3.0",
+    "obsidian": "latest",
+    "patch-package": "^8.0.1",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}

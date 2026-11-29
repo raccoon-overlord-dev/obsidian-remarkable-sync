@@ -1,0 +1,30 @@
+diff --git a/node_modules/rmapi-js/dist/rm6.js b/node_modules/rmapi-js/dist/rm6.js
+index b26c88b..c032766 100644
+--- a/node_modules/rmapi-js/dist/rm6.js
++++ b/node_modules/rmapi-js/dist/rm6.js
+@@ -448,11 +448,14 @@ function readText(reader) {
+                 for (let index = 0; index < count; index++) {
+                     const charId = reader.crdtId();
+                     const timestamp = reader.readId(1);
+-                    const style = reader.subblock(2, () => {
++                    const [style, extra] = reader.subblock(2, () => {
+                         reader.u8(); // constant 17
+-                        return reader.u8();
++                        const value = reader.u8();
++                        // newer firmware appends fields after the style (seen on a nested bullet);
++                        // keep them verbatim so they can be written back, rather than fail the block
++                        return [value, reader.bytes(reader.bytesRemaining())];
+                     });
+-                    styles.set(crdtKey(charId), { timestamp, value: style });
++                    styles.set(crdtKey(charId), extra.length > 0 ? { timestamp, value: style, extra } : { timestamp, value: style });
+                 }
+             });
+         });
+@@ -970,6 +973,7 @@ function writeText(writer, text) {
+                     writer.subblock(2, () => {
+                         writer.u8(17);
+                         writer.u8(style.value);
++                        if (style.extra) writer.bytes(style.extra);
+                     });
+                 }
+             });
