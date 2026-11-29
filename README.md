@@ -6,8 +6,8 @@ Notes you write in Obsidian arrive on the tablet as **real notebooks with editab
 PDFs, so the Type Folio keyboard can edit them. Notes you write on the tablet come back as Markdown.
 
 **Status: early development.** Two-way sync of typed text works and has been tested in Obsidian
-against a real reMarkable Paper Pro. Pen strokes are not imported yet, and conflicts are reported in
-the developer console rather than in the interface.
+against a real reMarkable Paper Pro. Handwriting comes into Obsidian as images, and conflicts are
+reported in the developer console rather than in the interface.
 
 ### What works today
 
@@ -18,11 +18,23 @@ the developer console rather than in the interface.
 | Typed notebook written on the tablet → imported as a note | works |
 | Headings, bold lines, bullets, nested bullets, checkboxes, numbered lists | mapped to real device styling |
 | Tables, code fences, links, inline formatting | travel as literal Markdown characters, editable on the tablet |
-| Pen strokes | **not imported.** A notebook with handwriting is reported, not synced |
+| Pen strokes | **imported as SVG images**, placed after the line they were written next to, in `<import folder>/ink/`. Images of ink later erased on the tablet are moved to the trash. Handwriting-only notebooks import as a note of images |
+| Highlights over typed text | **synced both ways as `==highlight==`**, with colours as Obsidian's emoji (`==🟢text==`). The tablet has no red or purple, so both become pink, which comes back as 🟣; yellow and gray come back as a plain highlight. Only highlights snapped to text sync; with "Snap to text" off the tablet stores a pen stroke, imported like handwriting |
 | Conflicts | detected, and nothing is overwritten — but reported only in the console |
 | Pushing to a notebook that has handwriting or several pages | **refused**, because rewriting the text silently mis-places the ink |
 | Moves, renames, deletes | not propagated yet |
 | Folder scope | the setting exists but has no interface, so the whole vault is in scope |
+
+### Known limits
+
+- Ink placement uses estimated line heights, so an image can land one line off, and strokes written
+  close to two lines may be drawn as one image.
+- Each stroke is drawn at its average width, so pressure variation along a pencil stroke is lost.
+- A highlight that crosses a line break comes back to the tablet as two highlights, one per line.
+- On a line with bold or italic text, a highlight written from Obsidian may land a few characters off.
+- A gray highlight whose text is edited in Obsidian turns yellow, because Obsidian has no gray.
+- The highlight format was decoded from a reMarkable Paper Pro only; other models and firmware
+  versions are untested.
 
 ## Requirements
 

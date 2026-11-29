@@ -2,6 +2,7 @@ import { normalizePath, TFile, type App } from "obsidian";
 import { ResponseError } from "rmapi-js";
 import { canonicalText } from "../convert/markdown.js";
 import type { RemarkableClient } from "../remarkable/auth.js";
+import { embeddedSvgs, type InkImage } from "../remarkable/ink.js";
 import { createNotebook, listNotebooks, readNotebook, writeNotebookText, type NotebookRead } from "../remarkable/cloud.js";
 import { decide, type Decision, type DeviceState } from "./decide.js";
 import { ID_KEY, readId, stripFrontmatter, SYNCED_KEY } from "./frontmatter.js";
@@ -34,6 +35,14 @@ export function isRateLimited(e: unknown): boolean {
 
 /** Text we failed to parse is unknown, not empty: pulling it would blank the note. */
 const UNREADABLE = "the notebook's text is in a format this plugin cannot read yet, so it was left alone";
+
+/**
+ * What the device holds, for change detection. Ink that joins an existing image changes the image
+ * but not the text, so the images count too; text-only notebooks keep the plain text hash.
+ */
+function deviceHash(read: NotebookRead): string {
+  return hash(read.images.length === 0 ? read.markdown : [read.markdown, ...read.images.map((i) => i.svg)].join("\n"));
+}
 
 function emptyReport(): SyncReport {
   return { created: 0, pushed: 0, pulled: 0, imported: 0, unchanged: 0, conflicts: new Map(), skippedUnchanged: false };
@@ -129,7 +138,7 @@ export class SyncEngine {
   private async syncFile(
     api: Parameters<Parameters<RemarkableClient["run"]>[0]>[0],
     file: TFile,
-    byId: Map<string, { id: string; hash: string }>,
+    byId: Map<string, { id: string; hash: string; visibleName: string }>,
     report: SyncReport,
   ): Promise<void> {
     const content = await this.app.vault.read(file);
@@ -147,7 +156,7 @@ export class SyncEngine {
         report.conflicts.set(file.path, UNREADABLE);
         return;
       }
-      device = { textHash: hash(read.markdown), writable: read.inkPages === 0 && read.pageCount <= 1 };
+      device = { textHash: deviceHash(read), writable: read.inkPages === 0 && read.pageCount <= 1 };
     }
 
     const decision: Decision = decide(localHash, state, device);
@@ -169,7 +178,9 @@ export class SyncEngine {
       }
       case "pull": {
         if (!id || !device || !read) return;
+        await this.writeImages(read.images, file.path);
         await this.writer.writeBody(file, read.markdown);
+        await this.trashOrphans(embeddedSvgs(local), read.images, file.path);
         await this.stamp(file, id);
         await this.store.set(id, { contentHash: hash(read.markdown), textHash: device.textHash });
         report.pulled += 1;
@@ -205,20 +216,55 @@ export class SyncEngine {
       return;
     }
 
-    // a handwriting-only notebook has no typed text to import; Phase 5 turns its ink into embeds
-    if (read.markdown === "" && read.inkPages > 0) {
-      report.conflicts.set(entry.visibleName, "handwriting-only notebook: importing ink is not implemented yet");
-      return;
-    }
-
     const path = this.availableNotePath(importFolder, entry.visibleName);
-    // vault.create does not make parent folders; createFolder does, recursively
-    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-    if (dir && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
+    await this.ensureFolder(path);
+    await this.writeImages(read.images, path);
     const file = await this.app.vault.create(path, read.markdown);
     await this.stamp(file, entry.id);
-    await this.store.set(entry.id, { contentHash: hash(read.markdown), textHash: hash(read.markdown) });
+    await this.store.set(entry.id, { contentHash: hash(read.markdown), textHash: deviceHash(read) });
     report.imported += 1;
+  }
+
+  /** vault.create does not make parent folders; createFolder does, recursively */
+  private async ensureFolder(path: string): Promise<void> {
+    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    if (dir && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
+  }
+
+  /**
+   * Write the ink images a note embeds, into `<import folder>/ink/`. An image already in the
+   * vault is found by name, the way the embed itself resolves, and rewritten only if it changed.
+   *
+   * Images of ink later erased or merged are removed by {@link trashOrphans}.
+   */
+  private async writeImages(images: readonly InkImage[], notePath: string): Promise<void> {
+    for (const { name, svg } of images) {
+      const existing = this.app.metadataCache.getFirstLinkpathDest(name, notePath);
+      if (existing) {
+        if ((await this.app.vault.read(existing)) !== svg) await this.app.vault.modify(existing, svg);
+        continue;
+      }
+      const path = normalizePath(`${this.scope().importFolder}/ink/${name}`);
+      await this.ensureFolder(path);
+      await this.app.vault.create(path, svg);
+    }
+  }
+
+  /**
+   * After a pull, move to the trash the images the note embedded before and no longer does. Only
+   * images in `<import folder>/ink/` that no other note links to, so nothing the user put there goes.
+   */
+  private async trashOrphans(before: readonly string[], images: readonly InkImage[], notePath: string): Promise<void> {
+    const kept = new Set(images.map((i) => i.name));
+    const folder = `${normalizePath(`${this.scope().importFolder}/ink`)}/`;
+    const { resolvedLinks } = this.app.metadataCache;
+    for (const name of before) {
+      if (kept.has(name)) continue;
+      const file = this.app.metadataCache.getFirstLinkpathDest(name, notePath);
+      if (!file?.path.startsWith(folder)) continue;
+      const elsewhere = Object.entries(resolvedLinks).some(([src, links]) => src !== notePath && file.path in links);
+      if (!elsewhere) await this.app.fileManager.trashFile(file);
+    }
   }
 
   /**

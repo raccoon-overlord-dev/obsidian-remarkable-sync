@@ -1,6 +1,8 @@
 import type { DocumentEntry, ItemRef, RemarkableApi, RmPage } from "rmapi-js";
 import { markdownToParagraphs, paragraphsToMarkdown } from "../convert/markdown.js";
-import { sceneToParagraphs, setText } from "./scene.js";
+import { splitHighlights, textHighlights, withHighlights } from "./highlight.js";
+import { placeInk, type InkImage } from "./ink.js";
+import { setText } from "./scene.js";
 import { blankNotebookArchive } from "./template.js";
 
 /**
@@ -15,8 +17,10 @@ import { blankNotebookArchive } from "./template.js";
 
 /** What a notebook's pages contain. */
 export interface NotebookRead {
-  /** Every page's typed text, in page order, joined by a blank line. */
+  /** Every page's typed text with its ink embedded, in page order, joined by a blank line. */
   markdown: string;
+  /** the SVGs the markdown embeds, by file name */
+  images: InkImage[];
   pageCount: number;
   /** Pages carrying pen strokes. Writing to these would mis-anchor the ink, so they block a write. */
   inkPages: number;
@@ -42,30 +46,36 @@ export async function listNotebooks(api: RemarkableApi, refresh = false): Promis
 }
 
 /**
- * Read a notebook's typed text.
+ * Read a notebook's typed text, with each run of ink as an embedded image after the paragraph it
+ * is anchored to.
  *
- * A page with no `rootText` block is a handwriting-only page — that is how the device represents
- * one, not an error — so it contributes no text and is reported through `inkPages` instead.
+ * Image names start with the notebook's name, not the note's, so renaming the note in Obsidian does
+ * not change the text and read as a tablet edit.
  */
-export async function readNotebook(api: RemarkableApi, ref: ItemRef): Promise<NotebookRead> {
+export async function readNotebook(api: RemarkableApi, ref: ItemRef & { visibleName: string }): Promise<NotebookRead> {
   const pages = await api.getRmPages(ref);
   const texts: string[] = [];
+  const images: InkImage[] = [];
   let inkPages = 0;
   let unreadablePages = 0;
+  // characters that break a wikilink or a file name
+  const prefix = ref.visibleName.replace(/[\\/:*?"<>|#^[\]]/g, "-").trim() || "notebook";
 
-  for (const page of pages.values()) {
+  for (const [pageId, page] of pages) {
     if (!isV6(page)) {
       // a version 3/5 page: no CRDT text exists in that format at all
       inkPages += 1;
       continue;
     }
+    // ink is anchored to character ids, which a text rewrite replaces; highlights are rewritten with the text
     if (page.strokes().length > 0) inkPages += 1;
     if (hasUnreadableText(page)) unreadablePages += 1;
-    const paras = sceneToParagraphs(page);
-    if (paras.length > 0) texts.push(paragraphsToMarkdown(paras));
+    const placed = placeInk(page, (g) => `${prefix}-ink-${pageId.slice(0, 8)}-${String(g.id.authorId)}-${String(g.id.counter)}.svg`);
+    images.push(...placed.images);
+    if (placed.paragraphs.length > 0) texts.push(paragraphsToMarkdown(placed.paragraphs));
   }
 
-  return { markdown: texts.join("\n\n"), pageCount: pages.size, inkPages, unreadablePages };
+  return { markdown: texts.join("\n\n"), images, pageCount: pages.size, inkPages, unreadablePages };
 }
 
 /**
@@ -73,7 +83,7 @@ export async function readNotebook(api: RemarkableApi, ref: ItemRef): Promise<No
  *
  * Refuses rather than writes in two cases, both of which would quietly damage the user's notebook:
  *
- * - **the page carries pen strokes.** Rewriting the text assigns fresh character ids, and a stroke's
+ * - **the page carries pen strokes or highlights.** Rewriting the text assigns fresh character ids, and a stroke's
  *   anchor then resolves to an unrelated character — confirmed on a real Paper Pro, where the ink
  *   stayed in the file but was no longer where it had been drawn. A stale anchor fails silently, so
  *   there is no way to detect this afterwards.
@@ -95,7 +105,8 @@ export async function writeNotebookText(api: RemarkableApi, ref: ItemRef, markdo
     throw new Error("This reMarkable page contains handwriting, which a text rewrite would displace.");
   }
 
-  return api.putRmPage(ref, pageId, setText(page, markdownToParagraphs(markdown)));
+  const { paras, ranges } = splitHighlights(markdownToParagraphs(markdown));
+  return api.putRmPage(ref, pageId, withHighlights(setText(page, paras), ranges, textHighlights(page)));
 }
 
 /** Create a notebook from Markdown. Two round trips: upload a blank page, then write text into it. */
