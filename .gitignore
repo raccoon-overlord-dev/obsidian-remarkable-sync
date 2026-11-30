@@ -21,3 +21,8 @@ requirements.md
 TESTING.md
 docker-compose.yml
 scripts/
+upstream-issues.md
+
+# OS / editor noise
+.DS_Store
+*.log
