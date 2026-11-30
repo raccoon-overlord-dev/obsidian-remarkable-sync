@@ -88,7 +88,7 @@ export class ConflictView extends ItemView {
       } else {
         li.createEl("strong", { text: path });
       }
-      li.createEl("div", { text: why, cls: "setting-item-description" });
+      li.createDiv({ text: why, cls: "setting-item-description" });
     }
   }
 }

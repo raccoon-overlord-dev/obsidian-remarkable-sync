@@ -1,18 +1,14 @@
+import { defineConfig, globalIgnores } from "eslint/config";
 import obsidianmd from "eslint-plugin-obsidianmd";
 
-// The recommended set has one unscoped block carrying type-aware rules, which ESLint then tries to
-// apply to package.json and the esbuild config. Scope any unscoped block to our TypeScript sources;
-// blocks that already declare `files` (the manifest and license checks) are left alone.
-const recommended = obsidianmd.configs.recommended.map((c) =>
-  c.files ? c : { ...c, files: ["src/**/*.ts"] },
-);
-
-export default [
-  { ignores: ["main.js", "node_modules/**"] },
-  ...recommended,
+export default defineConfig([
+  // build output and Node build scripts are not plugin code
+  globalIgnores(["node_modules", "main.js", "esbuild.config.mjs", "scripts", "src/shims"]),
+  ...obsidianmd.configs.recommended,
   {
-    files: ["src/**/*.ts"],
-    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    languageOptions: {
+      parserOptions: { projectService: { allowDefaultProject: ["eslint.config.*"] } },
+    },
     rules: {
       // "reMarkable" is the vendor's own spelling of its brand; the rule reads the capital M as a
       // sentence-case violation and would have us write "Remarkable", which is wrong.
@@ -24,4 +20,4 @@ export default [
     files: ["src/**/*.test.ts"],
     rules: { "obsidianmd/prefer-window-timers": "off" },
   },
-];
+]);

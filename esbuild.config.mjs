@@ -11,6 +11,9 @@ const context = await esbuild.context({
   external: ["obsidian", "electron", ...builtins, ...builtins.map((m) => `node:${m}`)],
   // replaces rmapi-js's global fetch, which CORS blocks in the renderer
   inject: ["src/remarkable/fetch.ts"],
+  // jszip polyfills that the Obsidian review flags (script injection, new Function); jszip's
+  // browser build ships them pre-bundled, so take its unbundled lib/ to let the stubs apply
+  alias: { jszip: "./node_modules/jszip/lib/index.js", lie: "./src/shims/lie.cjs", setimmediate: "./src/shims/setimmediate.cjs" },
   format: "cjs",
   target: "es2022",
   logLevel: "info",

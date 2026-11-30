@@ -6,7 +6,7 @@ Notes you write in Obsidian arrive on the tablet as **real notebooks with editab
 PDFs, so you can keep editing them with the Type Folio keyboard. Notes you write on the tablet come back
 as Markdown. Handwriting comes into Obsidian as SVG images, and highlights sync both ways.
 
-**Status: early release (0.1.1).** Tested against a reMarkable Paper Pro. Desktop only.
+**Status: early release (0.1.2).** Tested against a reMarkable Paper Pro. Desktop only.
 
 ## How it works
 
@@ -147,6 +147,13 @@ without notice.
 The device token grants full read and write access to your reMarkable account. Unpair in the plugin
 settings to discard it.
 
+## What it reads in your vault
+
+To find the notes in the folders you chose, and to notice a note that was deleted or moved out of
+them, the plugin lists the vault's Markdown files. It reads the content of notes inside the sync
+folders; for notes outside them it reads only the sync id in their frontmatter, to tell a note that
+moved away from one that was deleted. It never reads or lists non-Markdown files.
+
 ## Security note if you run Obsidian in a container
 
 A common way to get an always-on Obsidian is a container image with a browser-accessible desktop.
@@ -182,6 +189,14 @@ needs the cloud or the Obsidian app is tested by hand against a scrap vault and 
 
 `npm install` applies a small patch to `rmapi-js` (in `patches/`): newer firmware writes paragraph
 styles the released version cannot parse.
+
+The build swaps two polyfills that `jszip` bundles (`lie`, `setimmediate`) for one-line shims in
+`src/shims/`: the originals inject `<script>` elements and call `new Function`, which Electron does not
+need and Obsidian's review flags.
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a version tag is pushed,
+with a [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds)
+for `main.js`. Check one with `gh attestation verify main.js --repo <owner>/<repo>`.
 
 ## Licence
 
