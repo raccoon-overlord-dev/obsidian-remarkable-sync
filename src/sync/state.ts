@@ -1,5 +1,6 @@
 import type { DataAdapter } from "obsidian";
 import type { NoteState } from "./decide.js";
+import type { SyncNotification } from "../view.js";
 
 /**
  * Sync state, stored beside the plugin rather than in `data.json`.
@@ -19,9 +20,13 @@ export interface SyncState {
   rootHash: string | null;
   /** do not poll before this, set when the service rate-limits us */
   rateLimitedUntil: number;
+  /** the panel's notifications, newest first, kept across restarts until cleared */
+  history: SyncNotification[];
+  /** what the last sync could not do, so a restart does not announce open conflicts again */
+  reported: [string, string][];
 }
 
-const EMPTY: SyncState = { notes: {}, lastSyncAt: 0, rootHash: null, rateLimitedUntil: 0 };
+const EMPTY: SyncState = { notes: {}, lastSyncAt: 0, rootHash: null, rateLimitedUntil: 0, history: [], reported: [] };
 
 export class SyncStateStore {
   private state: SyncState = { ...EMPTY };

@@ -6,7 +6,7 @@ Notes you write in Obsidian arrive on the tablet as **real notebooks with editab
 PDFs, so you can keep editing them with the Type Folio keyboard. Notes you write on the tablet come back
 as Markdown. Handwriting comes into Obsidian as SVG images, and highlights sync both ways.
 
-**Status: early release (0.1.2).** Tested against a reMarkable Paper Pro. Desktop only.
+**Status: early release (0.1.3).** Tested against a reMarkable Paper Pro. Desktop only.
 
 ## How it works
 
@@ -72,6 +72,7 @@ every note in scope.
 
 | Setting | Default | What it does |
 |---|---|---|
+| View only on this device | off | This device never syncs; its side panel shows the sync log note instead. Stored on this device only, not in the plugin's settings file |
 | reMarkable account | | Shows that the plugin is paired. **Unpair** discards the device token |
 | Connection | | **Test** checks that the stored token still works |
 | Folders to sync | empty (whole vault) | One vault folder per line. The import folder always syncs. Moving a note out of these folders stops syncing it; it is not a delete |
@@ -79,12 +80,20 @@ every note in scope.
 | Sync every (minutes) | 15 | How often to sync in the background. 0 turns the timer off |
 | Push on save | on | Sync a few seconds after a note stops changing |
 | Open the panel on new notifications | off | Opens the side panel by itself when a sync has something new to report |
+| Sync log note | `reMarkable/Sync log.md` | The syncing device writes what its side panel shows to this note, so other devices can read it. Never synced to the tablet. Empty turns it off |
 | Time zone | this computer's | The zone for the time written into `remarkable-synced-at`, e.g. `Europe/Rome` |
 
 **Commands:** *Sync now*, *Show sync conflicts* and *Test reMarkable connection*.
 
 **Side panel:** the tablet icon in the ribbon opens it. It shows the time of the last sync, the
-notes that need attention now, and a history of past notifications, which **Clear** empties.
+notes that need attention now, and a history of past notifications, which **Clear** empties. The
+history is kept across restarts.
+
+**More than one device:** let only one device sync, for example an Obsidian that is always on, and
+turn on **View only on this device** everywhere else. If you sync your plugins with Obsidian Sync,
+the plugin will already be enabled on the other devices. A view-only device's panel shows the
+syncing device's log note and refreshes when a new version arrives. **Clear** there works too: it
+takes effect once the syncing device has received the change through Obsidian Sync.
 
 **Command line:** the plugin registers a `remarkable-two-way-sync` command for Obsidian's command-line
 interface, so an external scheduler can trigger a sync.

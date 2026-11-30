@@ -1,4 +1,4 @@
-import { ItemView, TFile, type WorkspaceLeaf } from "obsidian";
+import { Component, ItemView, MarkdownRenderer, TAbstractFile, TFile, type WorkspaceLeaf } from "obsidian";
 
 export const CONFLICT_VIEW = "remarkable-conflicts";
 
@@ -16,6 +16,9 @@ export interface PanelData {
   current: ReadonlyMap<string, string>;
   /** newest first */
   history: readonly SyncNotification[];
+  /** this device does not sync: show the log note the syncing device writes instead */
+  viewOnly: boolean;
+  logNote: string;
   clearHistory: () => void;
 }
 
@@ -24,6 +27,9 @@ export interface PanelData {
  * syncs grouped by sync time, kept until cleared.
  */
 export class ConflictView extends ItemView {
+  /** owns the rendered log note, replaced on each render so re-renders do not pile up children */
+  private logRender: Component | null = null;
+
   constructor(
     leaf: WorkspaceLeaf,
     private readonly data: () => PanelData,
@@ -44,13 +50,24 @@ export class ConflictView extends ItemView {
   }
 
   override async onOpen(): Promise<void> {
+    // on a view-only device the log note changes when Obsidian Sync delivers a new version
+    const onLog = (f: TAbstractFile) => {
+      const { viewOnly, logNote } = this.data();
+      if (viewOnly && f.path === logNote) this.render();
+    };
+    this.registerEvent(this.app.vault.on("modify", onLog));
+    this.registerEvent(this.app.vault.on("create", onLog));
     this.render();
   }
 
   render(): void {
     const el = this.contentEl;
     el.empty();
-    const { lastSyncAt, current, history, clearHistory } = this.data();
+    const { lastSyncAt, current, history, viewOnly, clearHistory } = this.data();
+    if (viewOnly) {
+      this.renderLog(el);
+      return;
+    }
 
     el.createEl("p", { text: `Last sync: ${lastSyncAt === 0 ? "never" : new Date(lastSyncAt).toLocaleString()}` });
 
@@ -72,6 +89,31 @@ export class ConflictView extends ItemView {
       el.createEl("h6", { text: `Sync at ${new Date(at).toLocaleString()}` });
       this.list(el, items);
     }
+  }
+
+  /** The syncing device's log note, rendered, with Clear (which reaches that device through data.json). */
+  private renderLog(el: HTMLElement): void {
+    const { logNote, clearHistory } = this.data();
+    const header = el.createDiv({ cls: "setting-item-heading" });
+    header.createEl("h4", { text: "From the syncing device" });
+    const file = logNote === "" ? null : this.app.vault.getFileByPath(logNote);
+    if (!file) {
+      el.createEl("p", { text: "No sync log from the syncing device yet.", cls: "setting-item-description" });
+      return;
+    }
+    header.createEl("button", { text: "Clear" }).addEventListener("click", clearHistory);
+    const body = el.createDiv();
+    if (this.logRender) this.removeChild(this.logRender);
+    const owner = (this.logRender = this.addChild(new Component()));
+    void this.app.vault.cachedRead(file).then((md) => MarkdownRenderer.render(this.app, md, body, file.path, owner));
+    // rendered links do not navigate by themselves outside a note view
+    body.addEventListener("click", (e) => {
+      const link = (e.target as HTMLElement).closest("a.internal-link");
+      const target = link?.getAttribute("data-href");
+      if (!target) return;
+      e.preventDefault();
+      void this.app.workspace.openLinkText(target, file.path);
+    });
   }
 
   private list(el: HTMLElement, items: Iterable<[string, string]>): void {

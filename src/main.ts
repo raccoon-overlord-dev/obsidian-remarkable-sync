@@ -1,10 +1,12 @@
 import { debounce, Notice, Plugin, TFile } from "obsidian";
+import { renderLog } from "./log.js";
+import { dirOf } from "./sync/location.js";
 import { RemarkableClient } from "./remarkable/auth.js";
 import { SyncEngine, type SyncReport, type SyncScope } from "./sync/engine.js";
 import { SyncStateStore } from "./sync/state.js";
 import { VaultWriter } from "./sync/writer.js";
 import { RemarkableSettingTab } from "./settings.js";
-import { CONFLICT_VIEW, ConflictView, type SyncNotification } from "./view.js";
+import { CONFLICT_VIEW, ConflictView } from "./view.js";
 
 export interface RemarkableSettings extends SyncScope {
   /** minutes between polls; 0 disables the timer */
@@ -13,6 +15,8 @@ export interface RemarkableSettings extends SyncScope {
   pushOnSave: boolean;
   /** open the sync panel when a sync has something new to say */
   openPanelOnNotify: boolean;
+  /** notifications up to this time were cleared, on whichever device: data.json reaches all of them */
+  historyClearedAt: number;
 }
 
 export const DEFAULT_SETTINGS: RemarkableSettings = {
@@ -22,7 +26,12 @@ export const DEFAULT_SETTINGS: RemarkableSettings = {
   pushOnSave: true,
   openPanelOnNotify: false,
   timeZone: "",
+  logNote: "reMarkable/Sync log.md",
+  historyClearedAt: 0,
 };
+
+/** per-device (localStorage), never in data.json: Obsidian Sync would carry it to the syncing device */
+const VIEW_ONLY_KEY = "remarkable-two-way-sync-view-only";
 
 const PUSH_DEBOUNCE_MS = 5000;
 
@@ -32,10 +41,16 @@ export default class RemarkableSyncPlugin extends Plugin {
   private store!: SyncStateStore;
   private engine!: SyncEngine;
   private syncing = false;
-  /** the last sync's conflicts: shown in the panel, and compared so a background sync only speaks up about new ones */
-  private reported = new Map<string, string>();
-  /** notifications of past syncs, newest first, until the user clears them (in memory only) */
-  private history: SyncNotification[] = [];
+
+  /** A view-only device never syncs; its panel shows the sync log note the syncing device writes. */
+  get viewOnly(): boolean {
+    return this.app.loadLocalStorage(VIEW_ONLY_KEY) === true;
+  }
+
+  set viewOnly(on: boolean) {
+    this.app.saveLocalStorage(VIEW_ONLY_KEY, on ? true : null);
+    this.refreshPanel();
+  }
 
   override async onload(): Promise<void> {
     this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<RemarkableSettings> | null) };
@@ -52,9 +67,11 @@ export default class RemarkableSyncPlugin extends Plugin {
     this.registerView(CONFLICT_VIEW, (leaf) =>
         new ConflictView(leaf, () => ({
           lastSyncAt: this.store.current.lastSyncAt,
-          current: this.reported,
-          history: this.history,
-          clearHistory: () => (this.history = []),
+          current: new Map(this.store.current.reported),
+          history: this.store.current.history,
+          viewOnly: this.viewOnly,
+          logNote: this.settings.logNote,
+          clearHistory: () => void this.clearHistory(),
         })),
     );
     this.addRibbonIcon("tablet", "reMarkable sync conflicts", () => void this.showConflicts());
@@ -89,6 +106,7 @@ export default class RemarkableSyncPlugin extends Plugin {
     // without awaiting: a CLI handler that awaits a macrotask returns empty stdout.
     // "sync" itself is taken by Obsidian Sync and throws at load, so the name is namespaced
     this.registerCliHandler("remarkable-two-way-sync", "Sync the vault with reMarkable", null, () => {
+      if (this.viewOnly) return "This device is view-only: it does not sync with reMarkable";
       void this.sync(true);
       return "reMarkable sync started";
     });
@@ -108,7 +126,8 @@ export default class RemarkableSyncPlugin extends Plugin {
 
       this.registerEvent(
         this.app.vault.on("modify", (file) => {
-          if (file instanceof TFile && file.extension === "md") pushSoon();
+          // the log note is ours and never synced; pushing on its writes would sync after every sync
+          if (file instanceof TFile && file.extension === "md" && file.path !== this.settings.logNote) pushSoon();
         }),
       );
 
@@ -131,8 +150,62 @@ export default class RemarkableSyncPlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
+  /** data.json arrived from another device through Obsidian Sync, e.g. a Clear made on the desktop. */
+  override async onExternalSettingsChange(): Promise<void> {
+    this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<RemarkableSettings> | null) };
+    await this.applyClear();
+  }
+
+  /** Clear the panel's notifications on every device: the syncing one drops them and rewrites the log. */
+  private async clearHistory(): Promise<void> {
+    this.settings.historyClearedAt = Date.now();
+    await this.saveSettings();
+    if (this.viewOnly) new Notice("Cleared. The panel updates once the syncing device has applied it.");
+    await this.applyClear();
+  }
+
+  private async applyClear(): Promise<void> {
+    if (this.viewOnly) return;
+    // shortcut: compares clocks across devices, so a desktop clock far ahead also clears newer entries
+    const kept = this.store.current.history.filter((n) => n.at > this.settings.historyClearedAt);
+    if (kept.length !== this.store.current.history.length) await this.store.update({ history: kept });
+    await this.writeLog();
+    this.refreshPanel();
+  }
+
+  /** Write the sync log note, only when its text changed. A failure here must never fail a sync. */
+  private async writeLog(): Promise<void> {
+    const path = this.settings.logNote;
+    if (this.viewOnly || path === "") return;
+    const { vault } = this.app;
+    const { lastSyncAt, reported, history } = this.store.current;
+    const text = renderLog({ lastSyncAt, current: reported, history }, (p) => vault.getFileByPath(p) !== null);
+    try {
+      const file = vault.getFileByPath(path);
+      if (file) {
+        if ((await vault.read(file)) !== text) await vault.modify(file, text);
+        return;
+      }
+      const dir = dirOf(path);
+      if (dir !== "" && !vault.getFolderByPath(dir)) await vault.createFolder(dir);
+      await vault.create(path, text);
+    } catch (e) {
+      console.error("reMarkable: could not write the sync log note:", e);
+    }
+  }
+
+  refreshPanel(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(CONFLICT_VIEW)) {
+      if (leaf.view instanceof ConflictView) leaf.view.render();
+    }
+  }
+
   /** Run one sync, never two at once, and report the outcome. */
   async sync(manual: boolean): Promise<SyncReport | null> {
+    if (this.viewOnly) {
+      if (manual) new Notice("reMarkable: this device is view-only and does not sync. Change it in the plugin settings.");
+      return null;
+    }
     if (this.syncing) return null;
     // until the user has synced once by hand, a timer or a save must not import the whole account
     if (!manual && this.store.current.lastSyncAt === 0) return null;
@@ -141,9 +214,9 @@ export default class RemarkableSyncPlugin extends Plugin {
       const report = await this.engine.syncAll(manual);
       if (manual) new Notice(summarise(report));
       // only what is new since the last sync: an open conflict is notified once, not every minute
-      const fresh = [...report.conflicts].filter(([path, why]) => this.reported.get(path) !== why);
-      this.reported = report.conflicts;
-      this.notify(fresh);
+      const before = new Map(this.store.current.reported);
+      const fresh = [...report.conflicts].filter(([path, why]) => before.get(path) !== why);
+      await this.notify(fresh, [...report.conflicts]);
       if (fresh.length > 0) {
         new Notice(`reMarkable: ${String(fresh.length)} note(s) need attention. See the reMarkable sync panel.`, 8000);
       }
@@ -152,24 +225,24 @@ export default class RemarkableSyncPlugin extends Plugin {
       const msg = e instanceof Error ? e.message : String(e);
       if (manual) new Notice(`reMarkable sync failed: ${msg}`, 8000);
       else console.error("reMarkable sync failed:", e);
-      this.notify([["Sync failed", msg]]);
+      await this.notify([["Sync failed", msg]]);
       return null;
     } finally {
       this.syncing = false;
     }
   }
 
-  /** Add a sync's notifications to the panel's history and redraw it. */
-  private notify(items: [string, string][]): void {
-    if (items.length > 0) {
-      this.history.unshift({ at: Date.now(), items });
-      if (this.settings.openPanelOnNotify) void this.showConflicts(false);
-    }
+  /**
+   * Add a sync's notifications to the panel's history, save it with what is still open (`reported`,
+   * left as it was when the sync failed), and redraw the panel and the log note.
+   */
+  private async notify(items: [string, string][], reported = this.store.current.reported): Promise<void> {
     // a sync failing every minute would otherwise grow this all day
-    this.history.length = Math.min(this.history.length, 50);
-    for (const leaf of this.app.workspace.getLeavesOfType(CONFLICT_VIEW)) {
-      if (leaf.view instanceof ConflictView) leaf.view.render();
-    }
+    const history = items.length > 0 ? [{ at: Date.now(), items }, ...this.store.current.history].slice(0, 50) : this.store.current.history;
+    await this.store.update({ history, reported });
+    if (items.length > 0 && this.settings.openPanelOnNotify) void this.showConflicts(false);
+    await this.writeLog();
+    this.refreshPanel();
   }
 
   /** Show the panel; `focus` false when a sync opens it, so it does not take the cursor from the note being typed in. */

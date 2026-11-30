@@ -1,4 +1,4 @@
-import { App, Notice, PluginSettingTab, type SettingDefinitionItem } from "obsidian";
+import { App, normalizePath, Notice, PluginSettingTab, type SettingDefinitionItem } from "obsidian";
 import { isPaired, pairDevice, unpairDevice } from "./remarkable/auth.js";
 import { isValidZone } from "./sync/frontmatter.js";
 import type RemarkableSyncPlugin from "./main.js";
@@ -22,15 +22,25 @@ export class RemarkableSettingTab extends PluginSettingTab {
   }
 
   override getControlValue(key: string): unknown {
+    if (key === "viewOnly") return this.plugin.viewOnly;
     // the folders list is edited as one line per folder
     if (key === "folders") return this.plugin.settings.folders.join("\n");
     return super.getControlValue(key);
   }
 
   override async setControlValue(key: string, value: unknown): Promise<void> {
+    if (key === "viewOnly") {
+      // per device, so it is not a plugin setting and is not written to data.json
+      this.plugin.viewOnly = value === true;
+      this.update();
+      return;
+    }
     const settings = this.plugin.settings as unknown as Record<string, unknown>;
     if (key === "folders") {
       settings.folders = String(value).split("\n").map(cleanFolder).filter((f) => f !== "");
+    } else if (key === "logNote") {
+      const path = String(value).trim();
+      settings.logNote = path === "" ? "" : normalizePath(path.endsWith(".md") ? path : `${path}.md`);
     } else if (key === "importFolder" || key === "timeZone") {
       settings[key] = key === "importFolder" ? cleanFolder(String(value)) : String(value).trim();
     } else {
@@ -39,13 +49,20 @@ export class RemarkableSettingTab extends PluginSettingTab {
     await this.plugin.saveSettings();
   }
 
-  override getSettingDefinitions(): SettingDefinitionItem<keyof RemarkableSettings>[] {
-    const paired = () => isPaired(this.app.secretStorage);
+  override getSettingDefinitions(): SettingDefinitionItem<keyof RemarkableSettings | "viewOnly">[] {
+    const syncs = () => !this.plugin.viewOnly;
+    const paired = () => syncs() && isPaired(this.app.secretStorage);
     return [
+      {
+        name: "View only on this device",
+        desc: "This device never syncs with reMarkable; its sync panel shows the log written by the device that does. Only one device should sync. Applies to this device only.",
+        aliases: ["read only", "do not sync", "desktop"],
+        control: { type: "toggle", key: "viewOnly" },
+      },
       {
         name: "Pair with reMarkable",
         aliases: ["connect", "one-time code"],
-        visible: () => !paired(),
+        visible: () => syncs() && !isPaired(this.app.secretStorage),
         render: (setting) => {
           let code = "";
           setting.descEl.append(
@@ -143,6 +160,12 @@ export class RemarkableSettingTab extends PluginSettingTab {
         desc: "Open the reMarkable sync panel when a sync has something new to report.",
         visible: paired,
         control: { type: "toggle", key: "openPanelOnNotify" },
+      },
+      {
+        name: "Sync log note",
+        desc: "Note where the syncing device writes what its sync panel shows, so other devices can read it. Never synced to the tablet. Leave empty to turn it off.",
+        visible: paired,
+        control: { type: "text", key: "logNote", placeholder: "reMarkable/Sync log.md" },
       },
       {
         name: "Time zone",

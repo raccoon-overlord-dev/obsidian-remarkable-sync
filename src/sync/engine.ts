@@ -18,6 +18,8 @@ export interface SyncScope {
   importFolder: string;
   /** IANA zone for the sync time written into notes; empty means this computer's */
   timeZone: string;
+  /** the plugin's own sync log note, which never goes to the tablet; empty when off */
+  logNote: string;
 }
 
 export interface SyncReport {
@@ -84,7 +86,8 @@ export class SyncEngine {
   ) {}
 
   private inScope(file: TFile): boolean {
-    const { folders, importFolder } = this.scope();
+    const { folders, importFolder, logNote } = this.scope();
+    if (file.path === logNote) return false;
     if (folders.length === 0) return true;
     // notes imported from the tablet must keep syncing, or their later tablet edits never arrive
     return [...folders, importFolder].some((f) => file.path === f || file.path.startsWith(`${f}/`));
