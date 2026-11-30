@@ -1,12 +1,14 @@
 import { normalizePath, TFile, type App } from "obsidian";
-import { ResponseError } from "rmapi-js";
+import { ResponseError, type DocumentEntry } from "rmapi-js";
 import { canonicalText } from "../convert/markdown.js";
 import type { RemarkableClient } from "../remarkable/auth.js";
 import { embeddedSvgs, type InkImage } from "../remarkable/ink.js";
-import { createNotebook, listNotebooks, readNotebook, writeNotebookText, type NotebookRead } from "../remarkable/cloud.js";
-import { decide, type Decision, type DeviceState } from "./decide.js";
-import { ID_KEY, readId, stripFrontmatter, SYNCED_KEY } from "./frontmatter.js";
+import { createNotebook, ensureTabletFolder, listNotebooks, readNotebook, writeNotebookText, type NotebookRead } from "../remarkable/cloud.js";
+import { hasMarkers, withMarkers } from "./conflict.js";
+import { decide, holdDeletes, renamed, safeName, type Decision, type DeviceState } from "./decide.js";
+import { ID_KEY, isoInZone, readId, stripFrontmatter, SYNCED_KEY } from "./frontmatter.js";
 import type { SyncStateStore } from "./state.js";
+import { dirOf, moved, toTablet, toVault } from "./location.js";
 import { hash, VaultWriter } from "./writer.js";
 
 export interface SyncScope {
@@ -14,6 +16,8 @@ export interface SyncScope {
   folders: string[];
   /** where notes created on the tablet are imported to */
   importFolder: string;
+  /** IANA zone for the sync time written into notes; empty means this computer's */
+  timeZone: string;
 }
 
 export interface SyncReport {
@@ -21,6 +25,8 @@ export interface SyncReport {
   pushed: number;
   pulled: number;
   imported: number;
+  /** notes or notebooks moved to the trash because the other side deleted them */
+  trashed: number;
   unchanged: number;
   /** note path or notebook name → why it could not be synced */
   conflicts: Map<string, string>;
@@ -45,7 +51,7 @@ function deviceHash(read: NotebookRead): string {
 }
 
 function emptyReport(): SyncReport {
-  return { created: 0, pushed: 0, pulled: 0, imported: 0, unchanged: 0, conflicts: new Map(), skippedUnchanged: false };
+  return { created: 0, pushed: 0, pulled: 0, imported: 0, trashed: 0, unchanged: 0, conflicts: new Map(), skippedUnchanged: false };
 }
 
 /** Strip frontmatter, so what we compare and send is the note's actual text. */
@@ -57,7 +63,18 @@ function emptyReport(): SyncReport {
  * the same note. The file text we already read cannot be stale.
  */
 
+/** A delete found during a sync, run only once the whole sync has counted them. */
+interface PendingDelete {
+  run: () => Promise<void>;
+}
+
 export class SyncEngine {
+  /** notebook ids some vault note carries, this sync */
+  private seen = new Set<string>();
+  private pending: PendingDelete[] = [];
+  /** tablet folder id → path, this sync; grows as folders are created */
+  private folders = new Map<string, string | null>();
+
   constructor(
     private readonly app: App,
     private readonly client: RemarkableClient,
@@ -67,9 +84,10 @@ export class SyncEngine {
   ) {}
 
   private inScope(file: TFile): boolean {
-    const { folders } = this.scope();
+    const { folders, importFolder } = this.scope();
     if (folders.length === 0) return true;
-    return folders.some((f) => file.path === f || file.path.startsWith(`${f}/`));
+    // notes imported from the tablet must keep syncing, or their later tablet edits never arrive
+    return [...folders, importFolder].some((f) => file.path === f || file.path.startsWith(`${f}/`));
   }
 
   private filesInScope(): TFile[] {
@@ -86,7 +104,7 @@ export class SyncEngine {
     await this.writer.lock(file.path, () =>
       this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
         fm[ID_KEY] = id;
-        fm[SYNCED_KEY] = new Date().toISOString();
+        fm[SYNCED_KEY] = isoInZone(new Date(), this.scope().timeZone);
       }),
     );
   }
@@ -107,19 +125,31 @@ export class SyncEngine {
 
     try {
       await this.client.run(async (api) => {
-        const notebooks = await listNotebooks(api, true);
+        const { notebooks, folders } = await listNotebooks(api, true);
+        this.folders = folders;
         const byId = new Map(notebooks.map((n) => [n.id, n]));
 
+        this.seen = new Set();
+        this.pending = [];
         for (const file of this.filesInScope()) {
           await this.syncFile(api, file, byId, report);
         }
+        await this.findVaultDeletes(api, byId, report);
+
+        if (holdDeletes(this.pending.length, force)) {
+          report.conflicts.set(
+            "Deletes held back",
+            `${String(this.pending.length)} notes or notebooks were deleted on the other side. Run "Sync now" to move them to the trash.`,
+          );
+        } else {
+          for (const d of this.pending) await d.run();
+        }
 
         // notebooks we have never seen are notes written on the tablet
-        const { importFolder } = this.scope();
         const known = new Set(Object.keys(this.store.current.notes));
         for (const nb of notebooks) {
           if (known.has(nb.id)) continue;
-          await this.importNotebook(api, nb, importFolder, report);
+          await this.importNotebook(api, nb, report);
         }
 
         await this.store.update({ lastSyncAt: Date.now(), rootHash: null, rateLimitedUntil: 0 });
@@ -138,15 +168,60 @@ export class SyncEngine {
   private async syncFile(
     api: Parameters<Parameters<RemarkableClient["run"]>[0]>[0],
     file: TFile,
-    byId: Map<string, { id: string; hash: string; visibleName: string }>,
+    byId: Map<string, DocumentEntry>,
     report: SyncReport,
   ): Promise<void> {
     const content = await this.app.vault.read(file);
     const local = stripFrontmatter(content);
     const localHash = hash(local);
     const id = readId(content);
+    if (id) this.seen.add(id);
     const state = id ? this.store.get(id) : null;
-    const ref = id ? byId.get(id) : undefined;
+    let ref = id ? byId.get(id) : undefined;
+
+    // never push half-resolved text; once the markers are gone, decide() sees a vault edit and pushes
+    if (state && hasMarkers(local)) {
+      report.conflicts.set(file.path, "conflict markers in the note: keep the text you want, delete the rest and the marker lines");
+      return;
+    }
+
+    // place first: a tablet move or rename gives the notebook a new hash, and ink image names start with its name
+    if (ref && id && state) {
+      const { importFolder, folders } = this.scope();
+      const vaultDir = dirOf(file.path);
+      const tabletDir = this.tabletDir(ref);
+      const nameSide = renamed(file.basename, ref.visibleName, state.name);
+      const dirSide = moved(vaultDir, tabletDir, state, importFolder);
+      let newTabletDir = tabletDir;
+      // the vault wins a tie; say so, since the tablet's move or rename is undone
+      const tabletMoved = state.tabletDir !== undefined && tabletDir !== state.tabletDir;
+      const tabletRenamed = state.name !== undefined && ref.visibleName !== state.name;
+      if ((dirSide === "tablet" && tabletMoved) || (nameSide === "tablet" && tabletRenamed)) {
+        report.conflicts.set(file.path, "moved or renamed on both sides: the vault's name and folder were kept");
+      }
+
+      if (dirSide === "tablet") {
+        newTabletDir = toTablet(vaultDir, importFolder);
+        const parent = await ensureTabletFolder(api, newTabletDir, this.folders);
+        ref = { ...ref, ...(await api.move(ref, parent)), parent };
+      }
+      if (nameSide === "tablet") {
+        ref = { ...ref, ...(await api.rename(ref, file.basename)), visibleName: file.basename };
+      }
+      const wantDir = dirSide === "vault" ? toVault(tabletDir, importFolder, folders) : vaultDir;
+      if (wantDir !== vaultDir || nameSide === "vault") {
+        const path = this.availableNotePath(wantDir, nameSide === "vault" ? ref.visibleName : file.basename, file.path);
+        if (path !== file.path) {
+          await this.ensureFolder(path);
+          await this.app.fileManager.renameFile(file, path);
+        }
+      }
+
+      // saved now, because a move or rename with no content change reaches no other store.set
+      if (nameSide !== "none" || dirSide !== "none" || state.name === undefined || state.dir === undefined || state.tabletDir === undefined) {
+        await this.store.set(id, { name: ref.visibleName, dir: dirOf(file.path), tabletDir: newTabletDir });
+      }
+    }
 
     let device: DeviceState | null = null;
     let read: NotebookRead | null = null;
@@ -162,9 +237,18 @@ export class SyncEngine {
     const decision: Decision = decide(localHash, state, device);
     switch (decision) {
       case "create": {
-        const created = await createNotebook(api, file.basename, local);
+        const tabletDir = toTablet(dirOf(file.path), this.scope().importFolder);
+        const parent = await ensureTabletFolder(api, tabletDir, this.folders);
+        const created = await createNotebook(api, file.basename, local, parent);
+        this.seen.add(created.id);
         await this.stamp(file, created.id);
-        await this.store.set(created.id, { contentHash: localHash, textHash: hash(canonicalText(local)) });
+        await this.store.set(created.id, {
+          contentHash: localHash,
+          textHash: hash(canonicalText(local)),
+          name: file.basename,
+          dir: dirOf(file.path),
+          tabletDir,
+        });
         report.created += 1;
         return;
       }
@@ -187,6 +271,15 @@ export class SyncEngine {
         return;
       }
       case "conflict":
+        // text-only notebook edited on both sides: put both versions in the note for the user to merge.
+        // Recording the tablet text as seen means that once the markers go, the merge is pushed
+        if (id && device?.writable && read) {
+          const merged = withMarkers(local, read.markdown);
+          await this.writer.writeBody(file, merged);
+          await this.store.set(id, { contentHash: hash(merged), textHash: device.textHash });
+          report.conflicts.set(file.path, "edited in both the vault and on the tablet: both versions are now in the note between conflict markers");
+          return;
+        }
         report.conflicts.set(
           file.path,
           device && !device.writable
@@ -195,7 +288,17 @@ export class SyncEngine {
         );
         return;
       case "device-missing":
-        report.conflicts.set(file.path, "the notebook is no longer in the reMarkable account");
+        if (id && state && localHash === state.contentHash) {
+          this.pending.push({
+            run: async () => {
+              await this.app.fileManager.trashFile(file);
+              await this.store.forget(id);
+              report.trashed += 1;
+            },
+          });
+          return;
+        }
+        report.conflicts.set(file.path, "the notebook was deleted on the tablet, but the note was edited since the last sync, so it was kept");
         return;
       case "none":
         report.unchanged += 1;
@@ -203,11 +306,54 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * Notebooks whose note is gone from the vault. Out-of-scope notes count as present (moving a note
+   * out of scope is not a delete), read from their text rather than the metadata cache, which may
+   * not be ready right after startup. A notebook edited on the tablet since is forgotten instead,
+   * so the import that follows brings it back as a note.
+   */
+  private async findVaultDeletes(
+    api: Parameters<Parameters<RemarkableClient["run"]>[0]>[0],
+    byId: Map<string, DocumentEntry>,
+    report: SyncReport,
+  ): Promise<void> {
+    const unseen = () => Object.keys(this.store.current.notes).filter((id) => !this.seen.has(id));
+    if (unseen().length === 0) return;
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      if (this.inScope(f)) continue;
+      const fid = readId(await this.app.vault.cachedRead(f));
+      if (fid) this.seen.add(fid);
+    }
+
+    for (const id of unseen()) {
+      const state = this.store.get(id);
+      const ref = byId.get(id);
+      if (!state) continue;
+      if (!ref) {
+        // gone on both sides
+        await this.store.forget(id);
+        continue;
+      }
+      const read = await readNotebook(api, ref);
+      if (read.unreadablePages === 0 && deviceHash(read) === state.textHash) {
+        this.pending.push({
+          run: async () => {
+            await api.delete(ref);
+            await this.store.forget(id);
+            report.trashed += 1;
+          },
+        });
+      } else {
+        await this.store.forget(id);
+        report.conflicts.set(ref.visibleName, "deleted in the vault but edited on the tablet since, so it was imported again");
+      }
+    }
+  }
+
   /** Import a notebook written on the tablet as a new note. */
   private async importNotebook(
     api: Parameters<Parameters<RemarkableClient["run"]>[0]>[0],
-    entry: { id: string; hash: string; visibleName: string },
-    importFolder: string,
+    entry: DocumentEntry,
     report: SyncReport,
   ): Promise<void> {
     const read = await readNotebook(api, entry);
@@ -216,13 +362,26 @@ export class SyncEngine {
       return;
     }
 
-    const path = this.availableNotePath(importFolder, entry.visibleName);
+    const { importFolder, folders } = this.scope();
+    const tabletDir = this.tabletDir(entry);
+    const path = this.availableNotePath(toVault(tabletDir, importFolder, folders), entry.visibleName);
     await this.ensureFolder(path);
     await this.writeImages(read.images, path);
     const file = await this.app.vault.create(path, read.markdown);
     await this.stamp(file, entry.id);
-    await this.store.set(entry.id, { contentHash: hash(read.markdown), textHash: deviceHash(read) });
+    await this.store.set(entry.id, {
+      contentHash: hash(read.markdown),
+      textHash: deviceHash(read),
+      name: entry.visibleName,
+      dir: dirOf(path),
+      tabletDir,
+    });
     report.imported += 1;
+  }
+
+  /** A notebook's folder path on the tablet; an unknown parent counts as the root. */
+  private tabletDir(entry: DocumentEntry): string {
+    return this.folders.get(entry.parent ?? "") ?? "";
   }
 
   /** vault.create does not make parent folders; createFolder does, recursively */
@@ -271,12 +430,13 @@ export class SyncEngine {
    * A free path for an imported note. `getAvailablePathForAttachment` is the built-in equivalent, but
    * it resolves into the user's attachment folder, which is the wrong place for a note.
    */
-  private availableNotePath(folder: string, visibleName: string): string {
+  private availableNotePath(folder: string, visibleName: string, own?: string): string {
     const dir = folder === "" ? "" : `${normalizePath(folder)}/`;
-    const base = visibleName.replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
+    const base = safeName(visibleName);
     for (let n = 0; ; n++) {
       const path = normalizePath(`${dir}${base}${n === 0 ? "" : ` ${String(n)}`}.md`);
-      if (!this.app.vault.getAbstractFileByPath(path)) return path;
+      // the note being moved does not block its own path
+      if (path === own || !this.app.vault.getAbstractFileByPath(path)) return path;
     }
   }
 }

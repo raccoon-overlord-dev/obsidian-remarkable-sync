@@ -1,5 +1,6 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { isPaired, pairDevice, unpairDevice } from "./remarkable/auth.js";
+import { isValidZone } from "./sync/frontmatter.js";
 import type RemarkableSyncPlugin from "./main.js";
 
 const CONNECT_URL = "https://my.remarkable.com/device/desktop/connect";
@@ -50,6 +51,7 @@ export class RemarkableSettingTab extends PluginSettingTab {
             }
           }),
         );
+      this.displaySync(containerEl);
       return;
     }
 
@@ -78,6 +80,78 @@ export class RemarkableSettingTab extends PluginSettingTab {
             b.setDisabled(false);
           }
         }),
+      );
+  }
+
+  private displaySync(containerEl: HTMLElement): void {
+    const { settings } = this.plugin;
+    new Setting(containerEl)
+      .setName("Folders to sync")
+      .setDesc("One vault folder per line. Leave empty to sync the whole vault. The import folder always syncs.")
+      .addTextArea((t) =>
+        t.setValue(settings.folders.join("\n")).onChange(async (v) => {
+          settings.folders = v
+            .split("\n")
+            .map((f) => f.trim().replace(/\/+$/, ""))
+            .filter((f) => f !== "");
+          await this.plugin.saveSettings();
+        }),
+      );
+    new Setting(containerEl)
+      .setName("Import folder")
+      .setDesc("Where notebooks written on the tablet are imported to.")
+      .addText((t) =>
+        t.setValue(settings.importFolder).onChange(async (v) => {
+          settings.importFolder = v.trim().replace(/\/+$/, "");
+          await this.plugin.saveSettings();
+        }),
+      );
+    new Setting(containerEl)
+      .setName("Sync every (minutes)")
+      .setDesc("0 turns the timer off.")
+      .addText((t) => {
+        t.inputEl.type = "number";
+        t.inputEl.min = "0";
+        t.setValue(String(settings.pollMinutes)).onChange(async (v) => {
+          const n = Number(v);
+          if (!Number.isFinite(n) || n < 0) return;
+          settings.pollMinutes = n;
+          await this.plugin.saveSettings();
+        });
+      });
+    new Setting(containerEl)
+      .setName("Push on save")
+      .setDesc("Sync a few seconds after a note stops changing.")
+      .addToggle((t) =>
+        t.setValue(settings.pushOnSave).onChange(async (v) => {
+          settings.pushOnSave = v;
+          await this.plugin.saveSettings();
+        }),
+      );
+    new Setting(containerEl)
+      .setName("Open the panel on new notifications")
+      .setDesc("Open the reMarkable sync panel when a sync has something new to report.")
+      .addToggle((t) =>
+        t.setValue(settings.openPanelOnNotify).onChange(async (v) => {
+          settings.openPanelOnNotify = v;
+          await this.plugin.saveSettings();
+        }),
+      );
+    new Setting(containerEl)
+      .setName("Time zone")
+      .setDesc("For the sync time written into notes, e.g. Europe/Rome. Leave empty for this computer's zone.")
+      .addText((t) =>
+        t
+          .setPlaceholder("Europe/Rome")
+          .setValue(settings.timeZone)
+          .onChange(async (v) => {
+            const zone = v.trim();
+            const ok = isValidZone(zone);
+            t.inputEl.toggleClass("mod-error", !ok);
+            if (!ok) return;
+            settings.timeZone = zone;
+            await this.plugin.saveSettings();
+          }),
       );
   }
 }

@@ -33,6 +33,12 @@ export interface NoteState {
   contentHash: string;
   /** what an **unedited** tablet copy reads back as */
   textHash: string;
+  /** the notebook name as last synced; absent in state written before names synced */
+  name?: string;
+  /** the vault folder as last synced; absent in state written before folders synced */
+  dir?: string;
+  /** the tablet folder path as last synced ("" is the root) */
+  tabletDir?: string;
 }
 
 export interface DeviceState {
@@ -61,4 +67,30 @@ export function decide(localHash: string, state: NoteState | null, device: Devic
   if (deviceChanged) return "pull";
   if (localChanged) return device.writable ? "push" : "conflict";
   return "none";
+}
+
+/** A tablet name made safe for a vault file name. */
+export function safeName(visibleName: string): string {
+  return visibleName.replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
+}
+
+/**
+ * Which side to rename, given the vault note's basename, the notebook's name and the name both had
+ * at the last sync. The vault wins when both were renamed. With no stored name (state from before
+ * names synced), a mismatch counts as a vault rename: that is how a notebook created while the note
+ * was still called "Untitled" gets the note's real name.
+ */
+export function renamed(vaultName: string, tabletName: string, stored: string | undefined): "none" | "tablet" | "vault" {
+  if (stored === undefined) return vaultName === safeName(tabletName) ? "none" : "tablet";
+  if (vaultName !== safeName(stored)) return "tablet";
+  if (tabletName !== stored) return "vault";
+  return "none";
+}
+
+/** More deletes than this in one unattended sync looks like a half-loaded vault or listing, not a user. */
+export const MAX_UNATTENDED_DELETES = 5;
+
+/** Whether to hold this sync's deletes back until the user syncs by hand. */
+export function holdDeletes(count: number, manual: boolean): boolean {
+  return !manual && count > MAX_UNATTENDED_DELETES;
 }

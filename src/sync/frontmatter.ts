@@ -35,3 +35,38 @@ export function readId(md: string): string | null {
   const value = block === undefined ? undefined : new RegExp(`^${ID_KEY}:\\s*(.+)$`, "m").exec(block)?.[1];
   return value === undefined ? null : value.trim().replace(/^["']|["']$/g, "") || null;
 }
+
+const pad = (n: number): string => String(n).padStart(2, "0");
+
+/**
+ * ISO 8601 time in a given IANA zone, with its offset (`2026-11-30T13:00:00+01:00`), so the sync time
+ * in a note reads as local time. Empty zone means this computer's zone. Throws RangeError on an unknown zone.
+ */
+export function isoInZone(date: Date, timeZone = ""): string {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    ...(timeZone === "" ? {} : { timeZone }),
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const part = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
+  const local = `${part.year ?? ""}-${part.month ?? ""}-${part.day ?? ""}T${part.hour ?? ""}:${part.minute ?? ""}:${part.second ?? ""}`;
+  // the zone's offset is how far its wall clock is from UTC, at whole seconds
+  const offset = Math.round((Date.parse(`${local}Z`) - Math.floor(date.getTime() / 1000) * 1000) / 60_000);
+  const abs = Math.abs(offset);
+  return `${local}${offset < 0 ? "-" : "+"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+/** Whether `timeZone` is empty (this computer's zone) or a zone this runtime knows. */
+export function isValidZone(timeZone: string): boolean {
+  try {
+    isoInZone(new Date(0), timeZone);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -6,8 +6,8 @@ Notes you write in Obsidian arrive on the tablet as **real notebooks with editab
 PDFs, so the Type Folio keyboard can edit them. Notes you write on the tablet come back as Markdown.
 
 **Status: early development.** Two-way sync of typed text works and has been tested in Obsidian
-against a real reMarkable Paper Pro. Handwriting comes into Obsidian as images, and conflicts are
-reported in the developer console rather than in the interface.
+against a real reMarkable Paper Pro. Handwriting comes into Obsidian as images. Renames, moves and
+deletes sync both ways, and conflicts are shown in a side panel.
 
 ### What works today
 
@@ -20,10 +20,11 @@ reported in the developer console rather than in the interface.
 | Tables, code fences, links, inline formatting | travel as literal Markdown characters, editable on the tablet |
 | Pen strokes | **imported as SVG images**, placed after the line they were written next to, in `<import folder>/ink/`. Images of ink later erased on the tablet are moved to the trash. Handwriting-only notebooks import as a note of images |
 | Highlights over typed text | **synced both ways as `==highlight==`**, with colours as Obsidian's emoji (`==🟢text==`). The tablet has no red or purple, so both become pink, which comes back as 🟣; yellow and gray come back as a plain highlight. Only highlights snapped to text sync; with "Snap to text" off the tablet stores a pen stroke, imported like handwriting |
-| Conflicts | detected, and nothing is overwritten — but reported only in the console |
+| Conflicts | a text note edited on both sides gets both versions between conflict markers; delete the markers and the next sync pushes what you kept. Everything that needs attention is listed in the reMarkable sync side panel |
 | Pushing to a notebook that has handwriting or several pages | **refused**, because rewriting the text silently mis-places the ink |
-| Moves, renames, deletes | not propagated yet |
-| Folder scope | the setting exists but has no interface, so the whole vault is in scope |
+| Renames and moves | **both ways**. Vault folders mirror tablet folders; notebooks at the tablet root live in the import folder. If both sides moved or renamed a note, the vault wins |
+| Deletes | a note or notebook deleted on one side goes to the trash on the other, **only if unchanged since the last sync**; otherwise it is kept and reported. More than 5 deletes in one unattended sync are held back until you sync by hand |
+| Folder scope | choose folders in the settings (the import folder always syncs). Moving a note out of scope stops syncing it; it is not a delete |
 
 ### Known limits
 
@@ -33,6 +34,9 @@ reported in the developer console rather than in the interface.
 - A highlight that crosses a line break comes back to the tablet as two highlights, one per line.
 - On a line with bold or italic text, a highlight written from Obsidian may land a few characters off.
 - A gray highlight whose text is edited in Obsidian turns yellow, because Obsidian has no gray.
+- Renaming a notebook that has handwriting makes one extra pull, because image names start with the
+  notebook name. The old images go to the trash.
+- Empty folders left behind by a move are not deleted, on either side.
 - The highlight format was decoded from a reMarkable Paper Pro only; other models and firmware
   versions are untested.
 

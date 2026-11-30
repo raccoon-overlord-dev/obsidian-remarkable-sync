@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readId, replaceBody, stripFrontmatter } from "./frontmatter.js";
+import { isoInZone, isValidZone, readId, replaceBody, stripFrontmatter } from "./frontmatter.js";
 
 describe("stripFrontmatter", () => {
   it("removes a frontmatter block and keeps the body exactly", () => {
@@ -51,5 +51,32 @@ describe("replaceBody", () => {
 
   it("replaces everything in a note without frontmatter", () => {
     expect(replaceBody("old", "new")).toBe("new");
+  });
+});
+
+describe("isoInZone", () => {
+  const winter = new Date(Date.UTC(2026, 10, 30, 12, 0, 5));
+  const summer = new Date(Date.UTC(2026, 6, 1, 12, 0, 5));
+
+  it("writes Italian time with its offset, following daylight saving", () => {
+    expect(isoInZone(winter, "Europe/Rome")).toBe("2026-11-30T13:00:05+01:00");
+    expect(isoInZone(summer, "Europe/Rome")).toBe("2026-07-01T14:00:05+02:00");
+  });
+
+  it("handles UTC, negative and half-hour offsets, and the date rolling over", () => {
+    expect(isoInZone(winter, "UTC")).toBe("2026-11-30T12:00:05+00:00");
+    expect(isoInZone(winter, "America/St_Johns")).toBe("2026-11-30T08:30:05-03:30");
+    expect(isoInZone(new Date(Date.UTC(2026, 10, 30, 23, 30)), "Europe/Rome")).toBe("2026-12-01T00:30:00+01:00");
+  });
+
+  it("is the same instant as the input", () => {
+    expect(Date.parse(isoInZone(summer, "Asia/Kolkata"))).toBe(summer.getTime());
+    expect(Date.parse(isoInZone(summer))).toBe(summer.getTime());
+  });
+
+  it("rejects an unknown zone", () => {
+    expect(isValidZone("Europe/Rome")).toBe(true);
+    expect(isValidZone("")).toBe(true);
+    expect(isValidZone("Europe/Atlantis")).toBe(false);
   });
 });

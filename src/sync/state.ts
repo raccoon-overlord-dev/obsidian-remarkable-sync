@@ -55,8 +55,9 @@ export class SyncStateStore {
     return this.state.notes[id] ?? null;
   }
 
-  async set(id: string, note: NoteState): Promise<void> {
-    this.state.notes[id] = note;
+  /** Record a note's state, keeping any field not given (names and folders are saved separately from hashes). */
+  async set(id: string, note: Partial<NoteState>): Promise<void> {
+    this.state.notes[id] = { ...this.state.notes[id], ...note } as NoteState;
     await this.save();
   }
 

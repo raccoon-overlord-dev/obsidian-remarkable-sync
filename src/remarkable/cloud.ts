@@ -4,6 +4,7 @@ import { splitHighlights, textHighlights, withHighlights } from "./highlight.js"
 import { placeInk, type InkImage } from "./ink.js";
 import { setText } from "./scene.js";
 import { blankNotebookArchive } from "./template.js";
+import { folderPaths } from "../sync/location.js";
 
 /**
  * Cloud operations, as free functions over an `rmapi-js` api instance.
@@ -37,12 +38,37 @@ function isV6(page: RmPage): page is Extract<RmPage, { version: 6 }> {
   return page.version === 6;
 }
 
-/** List the notebooks in the account, skipping PDFs, EPUBs, folders and anything trashed. */
-export async function listNotebooks(api: RemarkableApi, refresh = false): Promise<DocumentEntry[]> {
+/** The account's notebooks, and its folders by id → path (null for a folder in the trash). */
+export interface AccountListing {
+  notebooks: DocumentEntry[];
+  folders: Map<string, string | null>;
+}
+
+/** List the notebooks in the account, skipping PDFs, EPUBs and anything trashed, even inside a trashed folder. */
+export async function listNotebooks(api: RemarkableApi, refresh = false): Promise<AccountListing> {
   const items = await api.listItems(refresh);
-  return items.filter(
-    (e): e is DocumentEntry => e.type === "DocumentType" && e.fileType === "notebook" && e.parent !== "trash",
+  const folders = folderPaths(items);
+  const notebooks = items.filter(
+    (e): e is DocumentEntry => e.type === "DocumentType" && e.fileType === "notebook" && folders.get(e.parent ?? "") !== null,
   );
+  return { notebooks, folders };
+}
+
+/** The id of the tablet folder at `path` ("" is the root), creating missing folders and recording them in `folders`. */
+export async function ensureTabletFolder(api: RemarkableApi, path: string, folders: Map<string, string | null>): Promise<string> {
+  let parent = "";
+  let at = "";
+  for (const name of path.split("/").filter((s) => s !== "")) {
+    at = at === "" ? name : `${at}/${name}`;
+    const found = [...folders].find(([id, p]) => p === at && id !== "")?.[0];
+    if (found !== undefined) {
+      parent = found;
+      continue;
+    }
+    parent = (await api.putFolder(name, { parent })).id;
+    folders.set(parent, at);
+  }
+  return parent;
 }
 
 /**
