@@ -1,4 +1,4 @@
-# reMarkable Sync
+# reMarkable Two-Way Sync
 
 Two-way sync between an Obsidian vault and a reMarkable tablet, over the official reMarkable cloud.
 
@@ -6,7 +6,7 @@ Notes you write in Obsidian arrive on the tablet as **real notebooks with editab
 PDFs, so you can keep editing them with the Type Folio keyboard. Notes you write on the tablet come back
 as Markdown. Handwriting comes into Obsidian as SVG images, and highlights sync both ways.
 
-**Status: early release (0.1.0).** Tested against a reMarkable Paper Pro. Desktop only.
+**Status: early release (0.1.1).** Tested against a reMarkable Paper Pro. Desktop only.
 
 ## How it works
 
@@ -47,23 +47,23 @@ flowchart LR
 | Tables, code fences, links, inline formatting | travel as literal Markdown characters, editable on the tablet |
 | Pen strokes | tablet → Obsidian only, **as SVG images** placed after the line they were written next to, in `<import folder>/ink/`. Images of ink erased on the tablet go to the trash. A handwriting-only notebook imports as a note of images |
 | Highlights over typed text | **both ways as `==highlight==`**, with colours as emoji (`==🟢text==`). The tablet has no red or purple, so both become pink, which comes back as 🟣; yellow and gray come back as a plain highlight. Only highlights snapped to text sync; with "Snap to text" off the tablet stores a pen stroke, imported like handwriting |
-| Notebooks with handwriting or several pages | pulled into Obsidian, but **never pushed to**: rewriting their text would misplace the ink. Edits on both sides are listed in the panel instead |
+| Notebooks with handwriting or several pages | pulled into Obsidian, but **never pushed to**: rewriting their text would misplace the ink. An Obsidian edit to one of them is refused and reported |
 | Renames, moves, deletes | both ways, as described above. More than 5 deletes in one unattended sync are held back until you sync by hand |
 | PDFs and EPUBs | ignored |
 
 ## Setup
 
-1. **Install.** In Obsidian, open **Settings → Community plugins**, search for "reMarkable Sync" and
+1. **Install.** In Obsidian, open **Settings → Community plugins**, search for "reMarkable Two-Way Sync" and
    install it. To install by hand instead, download `main.js` and `manifest.json` from the latest
    [release](https://github.com/raccoon-overlord-dev/obsidian-remarkable-sync/releases) into
-   `<vault>/.obsidian/plugins/remarkable-sync/`, then enable the plugin.
+   `<vault>/.obsidian/plugins/remarkable-two-way-sync/`, then enable the plugin.
 2. **Pair.** Open the plugin's settings. Follow the link to
    [my.remarkable.com/device/desktop/connect](https://my.remarkable.com/device/desktop/connect), copy
    the 8-character one-time code, paste it and select **Pair**. Codes are single-use.
 3. **Choose what syncs.** List your folders under **Folders to sync**, or leave it empty for the
    whole vault.
-4. **Sync.** Run **reMarkable Sync: Sync now** from the command palette. The first sync creates a
-   notebook for every note in scope and imports the typed notebooks already on the tablet.
+4. **Sync.** Run **reMarkable Two-Way Sync: Sync now** from the command palette. The first sync creates a
+   notebook for every note in scope and imports the notebooks already on the tablet.
 
 Try it on a few notes first, or back up the vault: the first sync writes the two frontmatter fields into
 every note in scope.
@@ -86,7 +86,7 @@ every note in scope.
 **Side panel:** the tablet icon in the ribbon opens it. It shows the time of the last sync, the
 notes that need attention now, and a history of past notifications, which **Clear** empties.
 
-**Command line:** the plugin registers a `remarkable-sync` command for Obsidian's command-line
+**Command line:** the plugin registers a `remarkable-two-way-sync` command for Obsidian's command-line
 interface, so an external scheduler can trigger a sync.
 
 ## Known limits

@@ -88,7 +88,7 @@ export default class RemarkableSyncPlugin extends Plugin {
     // an external scheduler can drive syncs without a window focused. The handler must return
     // without awaiting: a CLI handler that awaits a macrotask returns empty stdout.
     // "sync" itself is taken by Obsidian Sync and throws at load, so the name is namespaced
-    this.registerCliHandler("remarkable-sync", "Sync the vault with reMarkable", null, () => {
+    this.registerCliHandler("remarkable-two-way-sync", "Sync the vault with reMarkable", null, () => {
       void this.sync(true);
       return "reMarkable sync started";
     });

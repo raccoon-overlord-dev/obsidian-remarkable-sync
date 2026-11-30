@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decide, holdDeletes, MAX_UNATTENDED_DELETES, renamed, safeName, type DeviceState, type NoteState } from "./decide.js";
+import { adoptState, decide, holdDeletes, MAX_UNATTENDED_DELETES, renamed, safeName, type DeviceState, type NoteState } from "./decide.js";
 
 const state = (contentHash: string, textHash: string): NoteState => ({ contentHash, textHash });
 const device = (textHash: string, writable = true): DeviceState => ({ textHash, writable });
@@ -89,5 +89,22 @@ describe("holdDeletes", () => {
 
   it("never holds back a sync the user started by hand", () => {
     expect(holdDeletes(100, true)).toBe(false);
+  });
+});
+
+describe("adoptState", () => {
+  const device: DeviceState = { textHash: "dev", writable: true };
+  it("re-links a note that matches what was last pushed", () => {
+    const state = adoptState("local", "dev", "other", device);
+    expect(decide("local", state, device)).toBe("none");
+  });
+  it("re-links a note that matches what was last pulled (ink notebooks)", () => {
+    const state = adoptState("local", "x", "local", device);
+    expect(decide("local", state, device)).toBe("none");
+  });
+  it("never overwrites when the sides differ: both count as edited", () => {
+    const state = adoptState("local", "x", "y", device);
+    expect(decide("local", state, device)).toBe("conflict");
+    expect(decide("local", state, { ...device, writable: false })).toBe("conflict");
   });
 });

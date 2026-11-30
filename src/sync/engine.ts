@@ -5,7 +5,7 @@ import type { RemarkableClient } from "../remarkable/auth.js";
 import { embeddedSvgs, type InkImage } from "../remarkable/ink.js";
 import { createNotebook, ensureTabletFolder, listNotebooks, readNotebook, writeNotebookText, type NotebookRead } from "../remarkable/cloud.js";
 import { hasMarkers, withMarkers } from "./conflict.js";
-import { decide, holdDeletes, renamed, safeName, type Decision, type DeviceState } from "./decide.js";
+import { adoptState, decide, holdDeletes, renamed, safeName, type Decision, type DeviceState } from "./decide.js";
 import { ID_KEY, isoInZone, readId, stripFrontmatter, SYNCED_KEY } from "./frontmatter.js";
 import type { SyncStateStore } from "./state.js";
 import { dirOf, moved, toTablet, toVault } from "./location.js";
@@ -176,7 +176,7 @@ export class SyncEngine {
     const localHash = hash(local);
     const id = readId(content);
     if (id) this.seen.add(id);
-    const state = id ? this.store.get(id) : null;
+    let state = id ? this.store.get(id) : null;
     let ref = id ? byId.get(id) : undefined;
 
     // never push half-resolved text; once the markers are gone, decide() sees a vault edit and pushes
@@ -232,6 +232,10 @@ export class SyncEngine {
         return;
       }
       device = { textHash: deviceHash(read), writable: read.inkPages === 0 && read.pageCount <= 1 };
+      if (id && !state) {
+        state = adoptState(localHash, hash(canonicalText(local)), hash(read.markdown), device);
+        await this.store.set(id, state);
+      }
     }
 
     const decision: Decision = decide(localHash, state, device);

@@ -69,6 +69,18 @@ export function decide(localHash: string, state: NoteState | null, device: Devic
   return "none";
 }
 
+/**
+ * State for a note that carries a notebook id the sync state has lost (state file deleted, vault
+ * restored elsewhere). Re-linking it beats `decide()`'s "create", which would duplicate both sides.
+ * In sync if the note is what the last push sent (`pushedHash`) or the last pull wrote (`pulledHash`);
+ * otherwise hashes that match neither side, so `decide()` treats it as edited on both: nothing is overwritten.
+ */
+export function adoptState(localHash: string, pushedHash: string, pulledHash: string, device: DeviceState): NoteState {
+  return pushedHash === device.textHash || localHash === pulledHash
+    ? { contentHash: localHash, textHash: device.textHash }
+    : { contentHash: "", textHash: "" };
+}
+
 /** A tablet name made safe for a vault file name. */
 export function safeName(visibleName: string): string {
   return visibleName.replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
