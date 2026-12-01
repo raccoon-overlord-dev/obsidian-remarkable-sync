@@ -24,9 +24,11 @@ export interface SyncState {
   history: SyncNotification[];
   /** what the last sync could not do, so a restart does not announce open conflicts again */
   reported: [string, string][];
+  /** after the last complete sync: notes in the sync folders, and how many of them are synced */
+  counts: { inScope: number; synced: number } | null;
 }
 
-const EMPTY: SyncState = { notes: {}, lastSyncAt: 0, rootHash: null, rateLimitedUntil: 0, history: [], reported: [] };
+const EMPTY: SyncState = { notes: {}, lastSyncAt: 0, rootHash: null, rateLimitedUntil: 0, history: [], reported: [], counts: null };
 
 export class SyncStateStore {
   private state: SyncState = { ...EMPTY };

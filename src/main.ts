@@ -2,7 +2,7 @@ import { debounce, Notice, Plugin, TFile } from "obsidian";
 import { renderLog } from "./log.js";
 import { dirOf } from "./sync/location.js";
 import { RemarkableClient } from "./remarkable/auth.js";
-import { SyncEngine, type SyncReport, type SyncScope } from "./sync/engine.js";
+import { SyncEngine, type SyncProgress, type SyncReport, type SyncScope } from "./sync/engine.js";
 import { SyncStateStore } from "./sync/state.js";
 import { VaultWriter } from "./sync/writer.js";
 import { RemarkableSettingTab } from "./settings.js";
@@ -41,6 +41,8 @@ export default class RemarkableSyncPlugin extends Plugin {
   private store!: SyncStateStore;
   private engine!: SyncEngine;
   private syncing = false;
+  /** where the running sync is; null when idle */
+  private progress: SyncProgress | null = null;
 
   /** A view-only device never syncs; its panel shows the sync log note the syncing device writes. */
   get viewOnly(): boolean {
@@ -70,6 +72,9 @@ export default class RemarkableSyncPlugin extends Plugin {
           current: new Map(this.store.current.reported),
           history: this.store.current.history,
           viewOnly: this.viewOnly,
+          counts: this.store.current.counts,
+          progress: this.syncing ? (this.progress ?? { done: 0, total: 0 }) : null,
+          syncNow: () => void this.sync(true),
           logNote: this.settings.logNote,
           clearHistory: () => void this.clearHistory(),
         })),
@@ -178,8 +183,8 @@ export default class RemarkableSyncPlugin extends Plugin {
     const path = this.settings.logNote;
     if (this.viewOnly || path === "") return;
     const { vault } = this.app;
-    const { lastSyncAt, reported, history } = this.store.current;
-    const text = renderLog({ lastSyncAt, current: reported, history }, (p) => vault.getFileByPath(p) !== null);
+    const { lastSyncAt, reported, history, counts } = this.store.current;
+    const text = renderLog({ lastSyncAt, counts, current: reported, history }, (p) => vault.getFileByPath(p) !== null);
     try {
       const file = vault.getFileByPath(path);
       if (file) {
@@ -210,8 +215,14 @@ export default class RemarkableSyncPlugin extends Plugin {
     // until the user has synced once by hand, a timer or a save must not import the whole account
     if (!manual && this.store.current.lastSyncAt === 0) return null;
     this.syncing = true;
+    this.refreshPanel();
     try {
-      const report = await this.engine.syncAll(manual);
+      const report = await this.engine.syncAll(manual, (p) => {
+        this.progress = p;
+        for (const leaf of this.app.workspace.getLeavesOfType(CONFLICT_VIEW)) {
+          if (leaf.view instanceof ConflictView) leaf.view.showProgress();
+        }
+      });
       if (manual) new Notice(summarise(report));
       // only what is new since the last sync: an open conflict is notified once, not every minute
       const before = new Map(this.store.current.reported);
@@ -229,6 +240,8 @@ export default class RemarkableSyncPlugin extends Plugin {
       return null;
     } finally {
       this.syncing = false;
+      this.progress = null;
+      this.refreshPanel();
     }
   }
 

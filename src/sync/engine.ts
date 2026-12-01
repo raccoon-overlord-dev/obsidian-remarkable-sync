@@ -1,5 +1,5 @@
 import { normalizePath, TFile, type App } from "obsidian";
-import { ResponseError, type DocumentEntry } from "rmapi-js";
+import type { DocumentEntry } from "rmapi-js";
 import { canonicalText } from "../convert/markdown.js";
 import type { RemarkableClient } from "../remarkable/auth.js";
 import { embeddedSvgs, type InkImage } from "../remarkable/ink.js";
@@ -10,6 +10,7 @@ import { ID_KEY, isoInZone, readId, stripFrontmatter, SYNCED_KEY } from "./front
 import type { SyncStateStore } from "./state.js";
 import { dirOf, moved, toTablet, toVault } from "./location.js";
 import { hash, VaultWriter } from "./writer.js";
+import { isRateLimited, MAX_PACE_MS, PACE_MS, resumeAfterRateLimits, sleep } from "./pace.js";
 
 export interface SyncScope {
   /** folders to sync; empty means the whole vault */
@@ -36,10 +37,16 @@ export interface SyncReport {
   skippedUnchanged: boolean;
 }
 
-/** True if the service is rate-limiting us and the library's own backoff did not outlast it. */
-export function isRateLimited(e: unknown): boolean {
-  return e instanceof ResponseError && e.status === 429;
+/** Where a running sync is: shown as the panel's progress bar. */
+export interface SyncProgress {
+  done: number;
+  total: number;
+  /** set while waiting out a rate limit: when the sync resumes */
+  waitUntil?: number;
 }
+
+/** what the cloud was asked to do so far; a change means the last item made requests */
+const work = (r: SyncReport): number => r.created + r.pushed + r.pulled + r.imported + r.trashed;
 
 /** Text we failed to parse is unknown, not empty: pulling it would blank the note. */
 const UNREADABLE = "the notebook's text is in a format this plugin cannot read yet, so it was left alone";
@@ -118,7 +125,7 @@ export class SyncEngine {
    * Starts with the root hash, which is ~80 bytes: if the account has not changed since the last
    * sync and no local note has either, there is nothing to ask the cloud about.
    */
-  async syncAll(force = false): Promise<SyncReport> {
+  async syncAll(force = false, onProgress: (p: SyncProgress) => void = () => undefined): Promise<SyncReport> {
     const report = emptyReport();
     const { rateLimitedUntil } = this.store.current;
     if (!force && Date.now() < rateLimitedUntil) {
@@ -126,41 +133,70 @@ export class SyncEngine {
       return report;
     }
 
+    let pace = PACE_MS;
+    let last: SyncProgress = { done: 0, total: 0 };
+    const progress = (p: SyncProgress) => onProgress((last = p));
+    /** run one item, then pause if it made requests, so a big first sync does not trip the rate limit */
+    const paced = async (fn: () => Promise<void>) => {
+      const before = work(report);
+      await fn();
+      if (work(report) !== before) await sleep(pace);
+    };
+
     try {
-      await this.client.run(async (api) => {
-        const { notebooks, folders } = await listNotebooks(api, true);
-        this.folders = folders;
-        const byId = new Map(notebooks.map((n) => [n.id, n]));
+      await resumeAfterRateLimits(
+        () =>
+          this.client.run(async (api) => {
+            const { notebooks, folders } = await listNotebooks(api, true);
+            this.folders = folders;
+            const byId = new Map(notebooks.map((n) => [n.id, n]));
+            const files = this.filesInScope();
+            const known = new Set(Object.keys(this.store.current.notes));
+            // notebooks we have never seen are notes written on the tablet
+            const toImport = notebooks.filter((nb) => !known.has(nb.id));
+            let done = 0;
+            const total = files.length + toImport.length;
+            progress({ done, total });
 
-        this.seen = new Set();
-        this.pending = [];
-        for (const file of this.filesInScope()) {
-          await this.syncFile(api, file, byId, report);
-        }
-        await this.findVaultDeletes(api, byId, report);
+            this.seen = new Set();
+            this.pending = [];
+            for (const file of files) {
+              await paced(() => this.syncFile(api, file, byId, report));
+              progress({ done: ++done, total });
+            }
+            const synced = [...this.seen].filter((id) => this.store.get(id) !== null).length;
+            await this.findVaultDeletes(api, byId, report);
 
-        if (holdDeletes(this.pending.length, force)) {
-          report.conflicts.set(
-            "Deletes held back",
-            `${String(this.pending.length)} notes or notebooks were deleted on the other side. Run "Sync now" to move them to the trash.`,
-          );
-        } else {
-          for (const d of this.pending) await d.run();
-        }
+            if (holdDeletes(this.pending.length, force)) {
+              report.conflicts.set(
+                "Deletes held back",
+                `${String(this.pending.length)} notes or notebooks were deleted on the other side. Run "Sync now" to move them to the trash.`,
+              );
+            } else {
+              for (const d of this.pending) await paced(() => d.run());
+            }
 
-        // notebooks we have never seen are notes written on the tablet
-        const known = new Set(Object.keys(this.store.current.notes));
-        for (const nb of notebooks) {
-          if (known.has(nb.id)) continue;
-          await this.importNotebook(api, nb, report);
-        }
+            for (const nb of toImport) {
+              await paced(() => this.importNotebook(api, nb, report));
+              progress({ done: ++done, total });
+            }
 
-        await this.store.update({ lastSyncAt: Date.now(), rootHash: null, rateLimitedUntil: 0 });
-      });
+            await this.store.update({
+              lastSyncAt: Date.now(),
+              rootHash: null,
+              rateLimitedUntil: 0,
+              counts: { inScope: files.length, synced },
+            });
+          }),
+        (ms) => {
+          pace = Math.min(pace * 2, MAX_PACE_MS);
+          progress({ ...last, waitUntil: Date.now() + ms });
+        },
+      );
     } catch (e) {
       if (!isRateLimited(e)) throw e;
-      // the library already retried with backoff and still lost, so stop polling for a while
-      // rather than adding to the pile; Retry-After is not reachable through its error type
+      // still rate-limited after waiting several minutes: stop polling for a while rather than
+      // adding to the pile; Retry-After is not reachable through the library's error type
       await this.store.update({ rateLimitedUntil: Date.now() + 15 * 60 * 1000 });
       throw e;
     }

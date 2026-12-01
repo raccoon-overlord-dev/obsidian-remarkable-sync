@@ -5,16 +5,18 @@ const isNote = (p: string) => p.endsWith(".md");
 
 describe("renderLog", () => {
   it("says so when there is nothing to report", () => {
-    const md = renderLog({ lastSyncAt: 0, current: [], history: [] }, isNote);
+    const md = renderLog({ lastSyncAt: 0, counts: null, current: [], history: [] }, isNote);
     expect(md).toContain("Last sync: never");
     expect(md).toContain("Nothing needs attention.");
     expect(md).toContain("No notifications.");
+    expect(md).not.toContain("Notes synced");
   });
 
   it("links notes, keeps notebook names plain, groups by sync", () => {
     const md = renderLog(
       {
         lastSyncAt: 1,
+        counts: { inScope: 412, synced: 380 },
         current: new Map([["Notes/A.md", "edited on both sides"]]),
         history: [
           { at: 2, items: [["Notes/A.md", "edited on both sides"]] },
@@ -27,5 +29,6 @@ describe("renderLog", () => {
     expect(md).toContain("- **Sketchbook**: cannot be imported");
     expect(md.match(/^### Sync at /gm)).toHaveLength(2);
     expect(md).not.toContain("No notifications.");
+    expect(md).toContain("Notes synced: 380 of 412 (32 still to sync)");
   });
 });

@@ -6,7 +6,7 @@ Notes you write in Obsidian arrive on the tablet as **real notebooks with editab
 PDFs, so you can keep editing them with the Type Folio keyboard. Notes you write on the tablet come back
 as Markdown. Handwriting comes into Obsidian as SVG images, and highlights sync both ways.
 
-**Status: early release (0.1.3).** Tested against a reMarkable Paper Pro. Desktop only.
+**Status: early release (0.1.4).** Tested against a reMarkable Paper Pro. Desktop only.
 
 ## How it works
 
@@ -85,8 +85,9 @@ every note in scope.
 
 **Commands:** *Sync now*, *Show sync conflicts* and *Test reMarkable connection*.
 
-**Side panel:** the tablet icon in the ribbon opens it. It shows the time of the last sync, the
-notes that need attention now, and a history of past notifications, which **Clear** empties. The
+**Side panel:** the tablet icon in the ribbon opens it. It shows the time of the last sync with a
+**Sync now** button, how many notes in the sync folders are synced, a progress bar while a sync runs,
+the notes that need attention now, and a history of past notifications, which **Clear** empties. The
 history is kept across restarts.
 
 **More than one device:** let only one device sync, for example an Obsidian that is always on, and
@@ -108,6 +109,10 @@ interface, so an external scheduler can trigger a sync.
 - A gray highlight whose text is edited in Obsidian turns yellow, because Obsidian has no gray.
 - Renaming a notebook that has handwriting makes one extra pull, because image names start with the
   notebook name. The old images go to the trash.
+- The reMarkable cloud limits how fast it accepts requests, so a first sync of a large vault is slow
+  on purpose. The plugin pauses briefly after each note it sends, and when the cloud still says "too
+  many requests" it waits (1, then 2, then 4 minutes) and carries on where it stopped; the panel shows
+  when it will resume. Only if that fails too does it stop and try again 15 minutes later.
 - Empty folders left behind by a move or delete are not removed, on either side.
 - The notebook format was decoded from a reMarkable Paper Pro only; other models and firmware
   versions are untested.
