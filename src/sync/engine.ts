@@ -142,6 +142,16 @@ export class SyncEngine {
       await fn();
       if (work(report) !== before) await sleep(pace);
     };
+    /** one broken item must not stop the sync: name it in the report and go on; the next sync retries it */
+    const each = (name: string, fn: () => Promise<void>) =>
+      paced(async () => {
+        try {
+          await fn();
+        } catch (e) {
+          if (isRateLimited(e)) throw e;
+          report.conflicts.set(name, `could not be synced: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      });
 
     try {
       await resumeAfterRateLimits(
@@ -161,7 +171,7 @@ export class SyncEngine {
             this.seen = new Set();
             this.pending = [];
             for (const file of files) {
-              await paced(() => this.syncFile(api, file, byId, report));
+              await each(file.path, () => this.syncFile(api, file, byId, report));
               progress({ done: ++done, total });
             }
             const synced = [...this.seen].filter((id) => this.store.get(id) !== null).length;
@@ -177,7 +187,7 @@ export class SyncEngine {
             }
 
             for (const nb of toImport) {
-              await paced(() => this.importNotebook(api, nb, report));
+              await each(nb.visibleName, () => this.importNotebook(api, nb, report));
               progress({ done: ++done, total });
             }
 

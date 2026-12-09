@@ -83,7 +83,7 @@ export function adoptState(localHash: string, pushedHash: string, pulledHash: st
 
 /** A tablet name made safe for a vault file name. */
 export function safeName(visibleName: string): string {
-  return visibleName.replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
+  return visibleName.replace(/[\\/:*?"<>|]/g, "-").trim().replace(/[. ]+$/, "") || "Untitled";
 }
 
 /**

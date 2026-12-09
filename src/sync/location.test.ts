@@ -25,6 +25,7 @@ describe("toVault", () => {
   it("puts the root in the import folder and mirrors folders when the whole vault syncs", () => {
     expect(toVault("", "reMarkable", [])).toBe("reMarkable");
     expect(toVault("Work/2026", "reMarkable", [])).toBe("Work/2026");
+    expect(toVault("Ideas./Sub ", "reMarkable", [])).toBe("Ideas/Sub");
   });
 
   it("keeps a folder outside the synced folders in scope, under the import folder", () => {

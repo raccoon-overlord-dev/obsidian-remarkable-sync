@@ -79,6 +79,11 @@ describe("safeName", () => {
     expect(safeName('a/b:c*?"<>|')).toBe("a-b-c------");
     expect(safeName("  ")).toBe("Untitled");
   });
+  it("drops a trailing dot or space, which Obsidian refuses in a name", () => {
+    expect(safeName("Meeting.")).toBe("Meeting");
+    expect(safeName("a. .")).toBe("a");
+    expect(safeName("...")).toBe("Untitled");
+  });
 });
 
 describe("holdDeletes", () => {

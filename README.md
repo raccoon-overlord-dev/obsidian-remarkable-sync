@@ -6,7 +6,7 @@ Notes you write in Obsidian arrive on the tablet as **real notebooks with editab
 PDFs, so you can keep editing them with the Type Folio keyboard. Notes you write on the tablet come back
 as Markdown. Handwriting comes into Obsidian as SVG images, and highlights sync both ways.
 
-**Status: early release (0.1.4).** Tested against a reMarkable Paper Pro. Desktop only.
+**Status: early release (0.1.5).** Tested against a reMarkable Paper Pro. Desktop only.
 
 ## How it works
 
@@ -21,7 +21,10 @@ as Markdown. Handwriting comes into Obsidian as SVG images, and highlights sync 
     pushes it;
   - deleted on one side: the other side goes to its trash, **only if it is unchanged** since the last
     sync. Otherwise it is kept and listed in the panel;
-  - renamed or moved: the other side follows. If both sides renamed or moved it, the vault wins.
+  - renamed or moved: the other side follows. If both sides renamed or moved it, the vault wins;
+  - can't be synced (an unexpected error on one note or notebook): it is skipped, the side panel and
+    the sync log note name it and say why, and the rest of the sync carries on. The next sync tries
+    it again, so once the cause is gone it catches up by itself.
 - **Folders mirror each other.** `Projects/Ideas.md` in the vault is the notebook `Ideas` in the tablet
   folder `Projects`. Notebooks at the tablet's root live in the import folder (`reMarkable/` by default).
 - **New notebooks written on the tablet** are imported as new notes.
@@ -113,6 +116,9 @@ interface, so an external scheduler can trigger a sync.
   on purpose. The plugin pauses briefly after each note it sends, and when the cloud still says "too
   many requests" it waits (1, then 2, then 4 minutes) and carries on where it stopped; the panel shows
   when it will resume. Only if that fails too does it stop and try again 15 minutes later.
+- Obsidian does not allow a file or folder name ending with a dot or a space, so a notebook or folder
+  named like that on the tablet is imported without them (`Meeting.` becomes `Meeting.md`); the
+  tablet keeps its name.
 - Empty folders left behind by a move or delete are not removed, on either side.
 - The notebook format was decoded from a reMarkable Paper Pro only; other models and firmware
   versions are untested.
